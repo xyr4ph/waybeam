@@ -862,7 +862,6 @@ static size_t star6e_output_send_frame_ring(Star6eOutput *output,
 	size_t total_bytes = 0;
 	uint8_t sei[SEI_TIMESTAMP_HEVC_NAL_MAX];
 	size_t sei_len = 0;
-	uint64_t capture_us;
 	int sei_inserted = 0;
 	unsigned int i;
 	int is_idr = 0;

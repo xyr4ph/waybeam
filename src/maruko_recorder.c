@@ -165,7 +165,6 @@ int maruko_recorder_write_frame(Star6eRecorderState *state,
 	uint8_t sei[SEI_TIMESTAMP_HEVC_NAL_MAX];
 	size_t sei_len = 0;
 	int sei_written = 0;
-	uint64_t capture_us;
 
 	if (!state || state->fd < 0 || !stream || !stream->packet)
 		return 0;

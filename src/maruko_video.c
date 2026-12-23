@@ -527,7 +527,6 @@ size_t maruko_video_send_frame(const i6c_venc_strm *stream,
 {
 	uint8_t sei[SEI_TIMESTAMP_HEVC_NAL_MAX];
 	size_t sei_len = 0;
-	uint64_t capture_us;
 
 	if (!stream || !output || !cfg)
 		return 0;

@@ -21,7 +21,6 @@ int maruko_ts_recorder_write_stream(Star6eTsRecorderState *state,
 	int is_idr = 0;
 	struct timespec now;
 	uint64_t pts;
-	uint64_t capture_us;
 
 	if (!state || state->fd < 0 || !stream || !stream->packet)
 		return 0;
