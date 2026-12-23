@@ -1381,7 +1381,7 @@ static int star6e_stab_setup_ports_fill(Star6ePipelineState *state)
 			"failed %d\n", (int)ret);
 		return ret;
 	}
-	ret = MI_SYS_SetChnOutputPortDepth(&vpe0, 4, 8);
+	ret = MI_SYS_SetChnOutputPortDepth(&vpe0, 1, 2);
 	if (ret != 0) {
 		fprintf(stderr, "[waybeam] ERROR: stab-fill port0 "
 			"SetChnOutputPortDepth failed %d\n", (int)ret);

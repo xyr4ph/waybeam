@@ -10,6 +10,19 @@
 
 ---
 
+## Diffs from the official repo: this one sends UTC timestamps
+ - Format: RFC 3550 profile-specific header extension
+ - Profile ID: 0xABAC
+ - Extension length: 2 words (8 bytes)
+ - Payload: 64-bit unsigned integer big-endian
+ - Unit: microseconds since 1970-01-01 00:00:00
+ - Presence: present on all video-frame RTP packets when the RTP header X bit is set. Absent on non-frame packets.
+ - Accuracy: derived from host monotonic clock mapped to UTC; drift depends on realtime clock synchronization methods.
+
+also decreased some buffer sizes for lower latency
+
+---
+
 Waybeam is the camera-side daemon for the Waybeam FPV ecosystem. It owns
 the ISP, sensor, and VENC channel on the vehicle, captures audio, streams
 RTP video over UDP or Unix sockets (or whole frames into a frame-SHM
