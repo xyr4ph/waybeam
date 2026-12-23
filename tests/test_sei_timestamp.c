@@ -6,6 +6,16 @@
 #include "h26x_util.h"
 #include "sei_timestamp.h"
 #include "test_helpers.h"
+#include "timing.h"
+
+static int test_sei_timestamp_zero_capture_pts(void)
+{
+	int failures = 0;
+
+	CHECK("sei_timestamp_zero_capture_pts_unavailable",
+		wb_monotonic_to_utc_us(0) == 0);
+	return failures;
+}
 
 static int test_sei_timestamp_build(void)
 {
@@ -131,6 +141,7 @@ int test_sei_timestamp(void)
 {
 	int failures = 0;
 
+	failures += test_sei_timestamp_zero_capture_pts();
 	failures += test_sei_timestamp_build();
 	failures += test_sei_timestamp_emulation_prevention();
 	failures += test_sei_timestamp_insert();

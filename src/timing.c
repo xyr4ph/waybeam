@@ -18,6 +18,9 @@ uint64_t wb_monotonic_to_utc_us(uint64_t mono_us)
 	uint64_t mono_now_us;
 	uint64_t elapsed_us;
 
+	if (mono_us == 0)
+		return 0;
+
 	if (clock_gettime(CLOCK_REALTIME, &realtime) != 0 ||
 	    clock_gettime(CLOCK_MONOTONIC, &monotonic) != 0)
 		return 0;
