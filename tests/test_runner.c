@@ -12,6 +12,7 @@ extern int test_venc_httpd(void);
 extern int test_sensor_select(void);
 extern int test_file_util(void);
 extern int test_h26x_util(void);
+extern int test_sei_timestamp(void);
 extern int test_h26x_param_sets(void);
 extern int test_maruko_config(void);
 extern int test_maruko_video(void);
@@ -77,6 +78,9 @@ int main(void)
 
 	printf("\n--- test_h26x_util ---\n");
 	failures += test_h26x_util();
+
+	printf("\n--- test_sei_timestamp ---\n");
+	failures += test_sei_timestamp();
 
 	printf("\n--- test_h26x_param_sets ---\n");
 	failures += test_h26x_param_sets();

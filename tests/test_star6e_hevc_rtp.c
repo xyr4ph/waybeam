@@ -1,5 +1,6 @@
 #include "star6e_hevc_rtp.h"
 
+#include "timing.h"
 #include "test_helpers.h"
 
 #include <arpa/inet.h>
@@ -64,6 +65,7 @@ static int test_star6e_hevc_rtp_sends_idr_with_separate_param_sets(void)
 	unsigned int datagrams = 0;
 	int saw_aggregation = 0;
 	int last_marker = 0;
+	int saw_timestamp_sei = 0;
 	uint16_t port;
 	int recv_socket;
 	int failures = 0;
@@ -83,6 +85,7 @@ static int test_star6e_hevc_rtp_sends_idr_with_separate_param_sets(void)
 
 	pack.data = (uint8_t *)idr;
 	pack.length = sizeof(idr);
+	pack.timestamp = wb_monotonic_us();
 	pack.packNum = 1;
 	pack.packetInfo[0].offset = 0;
 	pack.packetInfo[0].length = sizeof(idr);
@@ -92,25 +95,24 @@ static int test_star6e_hevc_rtp_sends_idr_with_separate_param_sets(void)
 
 	sent_bytes = star6e_hevc_rtp_send_frame(&stream, &output, &rtp, 3000,
 		&params, 1400, &stats);
-	CHECK("star6e hevc rtp sent bytes",
-		sent_bytes == sizeof(vps) + sizeof(sps) + sizeof(pps) + sizeof(idr));
+	CHECK("star6e hevc rtp sent bytes include timestamp SEI",
+		sent_bytes > sizeof(vps) + sizeof(sps) + sizeof(pps) + sizeof(idr));
 	/* VPS, SPS, PPS, IDR each go out as their own single-NAL packet —
-	 * no aggregation packet. */
+	 * no aggregation packet.  The timestamp SEI is an additional NAL. */
 	CHECK("star6e hevc rtp stats",
-		stats.total_nals == 4 &&
-		stats.single_packets == 4 &&
+		stats.total_nals == 5 &&
+		stats.single_packets == 5 &&
 		stats.fu_packets == 0 &&
-		stats.rtp_packets == 4 &&
-		stats.rtp_payload_bytes ==
-			(sizeof(vps) + sizeof(sps) + sizeof(pps) + sizeof(idr)));
+		stats.rtp_packets == 5 &&
+		stats.rtp_payload_bytes == sent_bytes);
 	CHECK("star6e hevc rtp state advanced",
-		rtp.seq == 0x1238 && rtp.timestamp == 0x01020EBc);
+		rtp.seq == 0x1239 && rtp.timestamp == 0x01020EBc);
 
-	/* Drain the four expected datagrams; verify none is a type-48 AP
+	/* Drain the five expected datagrams; verify none is a type-48 AP
 	 * packet and the last one carries the marker bit.  All packets were
 	 * sent synchronously by send_frame, so a non-blocking probe is enough
 	 * to assert no extra datagram follows. */
-	while (datagrams < 4) {
+	while (datagrams < 5) {
 		ssize_t received = recv(recv_socket, buf, sizeof(buf), 0);
 
 		if (received < 12)
@@ -120,13 +122,16 @@ static int test_star6e_hevc_rtp_sends_idr_with_separate_param_sets(void)
 		last_marker = (buf[1] & 0x80) ? 1 : 0;
 		if (((buf[12] >> 1) & 0x3F) == 48)
 			saw_aggregation = 1;
+		if (((buf[12] >> 1) & 0x3F) == 39)
+			saw_timestamp_sei = 1;
 	}
-	CHECK("star6e hevc rtp four datagrams", datagrams == 4);
+	CHECK("star6e hevc rtp five datagrams", datagrams == 5);
 	CHECK("star6e hevc rtp no extra datagram",
 		recv(recv_socket, buf, sizeof(buf), MSG_DONTWAIT) < 0);
 	CHECK("star6e hevc rtp total bytes",
-		total_received == (size_t)(4 * 12) + stats.rtp_payload_bytes);
+		total_received == (size_t)(5 * 12) + stats.rtp_payload_bytes);
 	CHECK("star6e hevc rtp no aggregation packet", saw_aggregation == 0);
+	CHECK("star6e hevc rtp includes timestamp SEI", saw_timestamp_sei);
 	CHECK("star6e hevc rtp marker on last datagram", last_marker == 1);
 
 	star6e_output_teardown(&output);

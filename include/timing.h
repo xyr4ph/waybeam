@@ -19,6 +19,10 @@ extern "C" {
 
 uint64_t wb_monotonic_us(void);
 
+/** Convert a CLOCK_MONOTONIC timestamp to UTC Unix microseconds.
+ *  Returns 0 if the clock read fails or the timestamp is invalid. */
+uint64_t wb_monotonic_to_utc_us(uint64_t mono_us);
+
 #ifdef __cplusplus
 }
 #endif

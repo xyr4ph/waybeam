@@ -39,6 +39,10 @@ body = 396 B today; 512 leaves headroom).
 | 36 | 8 | capture_us | encoder PTS as `CLOCK_MONOTONIC` µs, `0` = n/a |
 | 44 | 8 | last_pkt_send_us | µs after the final `sendmsg` |
 
+`capture_us` remains the encoder PTS converted to `CLOCK_MONOTONIC` microseconds.
+The H.265 access unit separately carries its UTC capture timestamp in a
+prefix-SEI NAL; see [SEI_TIMESTAMP.md](SEI_TIMESTAMP.md) for the payload format.
+
 ## Flags and optional trailers
 
 | Flag | Trailer | Size |

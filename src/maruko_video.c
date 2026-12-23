@@ -5,6 +5,8 @@
 #include "hevc_rtp.h"
 #include "rtp_packetizer.h"
 #include "rtp_session.h"
+#include "sei_timestamp.h"
+#include "timing.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -227,11 +229,13 @@ sent:
  * and FU-A fragmentation to the shared hevc_rtp module. */
 static size_t maruko_send_frame_hevc(const i6c_venc_strm *stream,
 	MarukoOutput *output, MarukoRtpState *rtp, H26xParamSets *params,
-	size_t max_payload, HevcRtpStats *stats)
+	size_t max_payload, HevcRtpStats *stats, const uint8_t *sei,
+	size_t sei_len)
 {
 	RtpPacketizerState state;
 	size_t total_bytes = 0;
 	unsigned int i;
+	int sei_sent = 0;
 
 	state.seq = rtp->seq;
 	state.timestamp = rtp->timestamp;
@@ -254,6 +258,7 @@ static size_t maruko_send_frame_hevc(const i6c_venc_strm *stream,
 		for (k = 0; k < nal_count; ++k) {
 			const uint8_t *data = NULL;
 			size_t length = 0;
+			unsigned int nal_type;
 			int last_nal;
 
 			if (pack->packNum > 0) {
@@ -271,6 +276,32 @@ static size_t maruko_send_frame_hevc(const i6c_venc_strm *stream,
 				data = pack->data + pack->offset;
 				length = pack->length - pack->offset;
 			}
+			nal_type = pack->packNum > 0
+				? (unsigned int)pack->packetInfo[k].packType.h265Nalu
+				: (unsigned int)pack->naluType.h265Nalu;
+
+			if (!sei_sent && sei && sei_len && nal_type < 32)
+			{
+				size_t sent = hevc_rtp_send_annexb(
+					sei, sei_len, params, &state,
+					maruko_rtp_write, output,
+					0, max_payload, stats
+				);
+
+				if (!sent)
+				{
+					fprintf(stderr,
+						"[maruko] failed to send "
+						"timestamp SEI; dropping frame remainder\n"
+					);
+					
+					rtp->seq = state.seq;
+					return total_bytes;
+				}
+
+				total_bytes += sent;
+				sei_sent = 1;
+			}
 
 			last_nal = (i == stream->count - 1) &&
 				((pack->packNum > 0 && k == nal_count - 1) ||
@@ -287,7 +318,8 @@ static size_t maruko_send_frame_hevc(const i6c_venc_strm *stream,
 
 static size_t maruko_send_frame_rtp(const i6c_venc_strm *stream,
 	MarukoOutput *output, MarukoRtpState *rtp, H26xParamSets *params,
-	size_t max_payload, HevcRtpStats *stats)
+	size_t max_payload, HevcRtpStats *stats, const uint8_t *sei,
+	size_t sei_len)
 {
 	HevcRtpStats frame_stats = {0};
 	size_t total_bytes;
@@ -303,7 +335,7 @@ static size_t maruko_send_frame_rtp(const i6c_venc_strm *stream,
 	if (!stats)
 		stats = &frame_stats; /* slice sizes, every frame */
 	total_bytes = maruko_send_frame_hevc(stream, output, rtp, params,
-		max_payload, stats);
+		max_payload, stats, sei, sei_len);
 	(void)maruko_output_end_frame(output);
 	if (stats->rtp_packets)
 		__atomic_store_n(&output->payload_used, (uint16_t)max_payload,
@@ -350,13 +382,14 @@ static void maruko_video_abort_oversize(MarukoOutput *output)
 }
 
 static size_t maruko_send_frame_ring(const i6c_venc_strm *stream,
-	MarukoOutput *output)
+	MarukoOutput *output, const uint8_t *sei, size_t sei_len)
 {
 	VencFrameMeta meta;
 	venc_frame_ring_t *frame_ring;
 	size_t total_bytes = 0;
 	unsigned int i;
 	int is_idr = 0;
+	int sei_inserted = 0;
 
 	if (!stream || !output || !output->frame_ring)
 		return 0;
@@ -436,6 +469,19 @@ static size_t maruko_send_frame_ring(const i6c_venc_strm *stream,
 				if (length == 0 || offset >= pack->length ||
 				    length > (pack->length - offset))
 					continue;
+				
+				if (!sei_inserted && sei && sei_len &&
+				    pack->packetInfo[k].packType.h265Nalu < 32)
+				{
+					if (venc_frame_ring_append(frame_ring, sei, sei_len) != 0)
+					{
+						maruko_video_abort_oversize(output);
+						return 0;
+					}
+
+					total_bytes += sei_len;
+					sei_inserted = 1;
+				}
 
 				if (venc_frame_ring_append(frame_ring,
 				    pack->data + offset, length) != 0) {
@@ -449,6 +495,18 @@ static size_t maruko_send_frame_ring(const i6c_venc_strm *stream,
 
 		if (pack->length > pack->offset) {
 			unsigned int length = pack->length - pack->offset;
+			if (!sei_inserted && sei && sei_len &&
+			    pack->naluType.h265Nalu < 32)
+			{
+				if (venc_frame_ring_append(frame_ring, sei, sei_len) != 0)
+				{
+					maruko_video_abort_oversize(output);
+					return 0;
+				}
+
+				total_bytes += sei_len;
+				sei_inserted = 1;
+			}
 
 			if (venc_frame_ring_append(frame_ring,
 			    pack->data + pack->offset, length) != 0) {
@@ -467,17 +525,32 @@ size_t maruko_video_send_frame(const i6c_venc_strm *stream,
 	MarukoOutput *output, MarukoRtpState *rtp,
 	H26xParamSets *params, MarukoBackendConfig *cfg, HevcRtpStats *stats)
 {
+	uint8_t sei[SEI_TIMESTAMP_HEVC_NAL_MAX];
+	size_t sei_len = 0;
+	uint64_t capture_us;
+
 	if (!stream || !output || !cfg)
 		return 0;
 	if (maruko_video_reject_incomplete_access_unit(stream, output))
 		return 0;
+	
+	if (stream->count > 0 && stream->packet)
+	{
+		sei_len = sei_timestamp_hevc_build(
+			wb_monotonic_to_utc_us(
+				(uint64_t)stream->packet[0].timestamp
+			),
+			sei,
+			sizeof(sei)
+		);
+	}
 
 	if (output->frame_ring)
-		return maruko_send_frame_ring(stream, output);
+		return maruko_send_frame_ring(stream, output, sei, sei_len);
 
 	if (output->socket_handle < 0)
 		return 0;
 
 	return maruko_send_frame_rtp(stream, output, rtp, params,
-		cfg->rtp_payload_size, stats);
+		cfg->rtp_payload_size, stats, sei, sei_len);
 }

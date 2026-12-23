@@ -101,6 +101,7 @@ SHARED_SRC := src/main.c src/backend.c lib/cJSON.c \
 	src/venc_recordings.c src/venc_jpeg.c src/venc_rec_writer.c \
 	src/venc_respawn.c src/venc_frame_ring.c src/venc_fec.c src/rs_fec.c \
 	src/file_util.c src/timing.c src/h26x_util.c src/h26x_param_sets.c \
+	src/sei_timestamp.c \
 	src/codec_config.c src/pipeline_common.c src/rtp_packetizer.c \
 	src/hevc_rtp.c src/rtp_session.c src/rtp_sidecar.c \
 	src/output_socket.c src/intra_refresh.c src/frame_gate.c \
@@ -460,6 +461,7 @@ TEST_SRCS    := tests/test_runner.c tests/test_venc_config.c \
                 tests/test_venc_api.c tests/test_venc_httpd.c \
                 tests/test_sensor_select.c \
                 tests/test_file_util.c tests/test_h26x_util.c \
+                tests/test_sei_timestamp.c \
                 tests/test_h26x_param_sets.c \
                 tests/test_maruko_config.c tests/test_maruko_video.c \
                 tests/test_maruko_audio.c \

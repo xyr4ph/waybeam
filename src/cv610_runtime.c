@@ -22,6 +22,7 @@
 #include "output_socket.h"
 #include "rtp_session.h"
 #include "rtp_sidecar.h"
+#include "sei_timestamp.h"
 #include "venc_fec.h"
 #include "timing.h"
 #include "frame_gate.h"
@@ -201,6 +202,7 @@ typedef struct {
 	/* video0.low_latency: one slice per get_stream, sent as it arrives;
 	 * au collects the access unit (NULL between frames). */
 	int early_output;
+	int timestamp_sei_inserted;
 	uint8_t *au;
 	size_t au_len;
 	uint64_t au_pts;  /* every slice of a frame carries the same pts */
@@ -2118,6 +2120,7 @@ static void cv610_frame_open(Cv610RunnerContext *ctx)
 	cv610_transport_begin_frame(ctx);
 	ctx->frame_rtp_ts = ctx->rtp.timestamp;
 	ctx->frame_seq_before = ctx->rtp.seq;
+	ctx->timestamp_sei_inserted = 0;
 }
 
 static int cv610_tx_live(const Cv610RunnerContext *ctx)
@@ -2162,6 +2165,37 @@ static int cv610_early_slice(Cv610RunnerContext *ctx,
 	}
 	if (cv610_copy_stream(stream, &ctx->au, &ctx->au_len) != 0)
 		return 0;
+	if (!ctx->timestamp_sei_inserted && pts)
+	{
+		const uint64_t capture_us = cv610_capture_us_from_pts(ctx, pts);
+		
+		int sei_status = sei_timestamp_hevc_insert(
+			&ctx->au,
+			&ctx->au_len,
+			wb_monotonic_to_utc_us(capture_us)
+		);
+
+		if (sei_status < 0)
+		{
+			fprintf(stderr,
+				"ERROR: [cv610] failed to inject "
+				"timestamp SEI into frame\n"
+			);
+			
+			if (cv610_tx_live(ctx))
+				cv610_rtp_frame_end(ctx, pts);
+			
+			free(ctx->au);
+			ctx->au = NULL;
+			ctx->au_len = 0;
+			ctx->timestamp_sei_inserted = 0;
+			
+			return 0;
+		}
+
+		if (sei_status > 0)
+			ctx->timestamp_sei_inserted = 1;
+	}
 	if (ends)  /* stamped where whole-frame output stamps: before sending */
 		cv610_note_frame_end(ctx, pts);
 	if (cv610_tx_live(ctx))
@@ -3287,11 +3321,39 @@ static int cv610_stream_loop(void *opaque)
 		if (ctx->early_output) {
 			have_frame = cv610_early_slice(ctx, &stream, &frame,
 				&frame_len) == 1;
-		} else if (cv610_copy_stream(&stream, &frame, &frame_len) == 0) {
-			have_frame = 1;
+		} else if (cv610_copy_stream(&stream, &frame, &frame_len) == 0)
+		{
+			const uint64_t pts = stream.pack_cnt
+				? (uint64_t)stream.pack[0].pts : 0;
+
 			cv610_frame_open(ctx);
-			cv610_note_frame_end(ctx, stream.pack_cnt ?
-				(uint64_t)stream.pack[0].pts : 0);
+			{
+				const uint64_t capture_us =
+					cv610_capture_us_from_pts(ctx, pts);
+				
+				int sei_status = sei_timestamp_hevc_insert(
+					&frame,
+					&frame_len,
+					wb_monotonic_to_utc_us(capture_us)
+				);
+
+				if (sei_status < 0)
+				{
+					fprintf(stderr,
+						"ERROR: [cv610] failed to "
+						"inject timestamp SEI into frame\n"
+					);
+					
+					free(frame);
+					frame = NULL;
+					frame_len = 0;
+				}
+				else
+				{
+					have_frame = 1;
+					cv610_note_frame_end(ctx, pts);
+				}
+			}
 		}
 		if (have_frame) {
 			int is_enhance = ctx->svct_active &&

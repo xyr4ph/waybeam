@@ -1,7 +1,10 @@
 #include "star6e_hevc_rtp.h"
 
 #include "hevc_rtp.h"
+#include "sei_timestamp.h"
+#include "timing.h"
 
+#include <stdio.h>
 #include <string.h>
 
 static int star6e_hevc_rtp_write(const uint8_t *header, size_t header_len,
@@ -18,9 +21,24 @@ size_t star6e_hevc_rtp_send_frame(const MI_VENC_Stream_t *stream,
 	Star6eHevcRtpStats *stats)
 {
 	size_t total_bytes = 0;
+	uint8_t sei[SEI_TIMESTAMP_HEVC_NAL_MAX];
+	size_t sei_len = 0;
+	uint64_t capture_us;
+	int sei_sent = 0;
 
 	if (!stream || !output || !rtp)
 		return 0;
+	
+	if (stream->count > 0 && stream->packet)
+	{
+		sei_len = sei_timestamp_hevc_build(
+			wb_monotonic_to_utc_us(
+				(uint64_t)stream->packet[0].timestamp
+			),
+			sei,
+			sizeof(sei)
+		);
+	}
 
 	if (max_payload > RTP_BUFFER_MAX)
 		max_payload = RTP_BUFFER_MAX;
@@ -36,6 +54,7 @@ size_t star6e_hevc_rtp_send_frame(const MI_VENC_Stream_t *stream,
 		for (unsigned int k = 0; k < nal_count; ++k) {
 			const uint8_t *data = NULL;
 			size_t length = 0;
+			unsigned int nal_type;
 			int last_nal;
 
 			if (pack->packNum > 0) {
@@ -57,6 +76,32 @@ size_t star6e_hevc_rtp_send_frame(const MI_VENC_Stream_t *stream,
 
 			if (!data || length == 0)
 				continue;
+			nal_type = pack->packNum > 0
+				? (unsigned int)pack->packetInfo[k].packType.h265Nalu
+				: (unsigned int)pack->naluType.h265Nalu;
+
+			if (!sei_sent && sei_len && nal_type < 32)
+			{
+				size_t sent = hevc_rtp_send_annexb(
+					sei, sei_len, params, rtp,
+					star6e_hevc_rtp_write, output,
+					0, max_payload, stats
+				);
+
+				if (!sent)
+				{
+					fprintf(stderr,
+						"[star6e] failed to send "
+						"timestamp SEI; dropping frame remainder\n"
+					);
+
+					rtp->timestamp += frame_ticks;
+					return total_bytes;
+				}
+				
+				total_bytes += sent;
+				sei_sent = 1;
+			}
 
 			last_nal = (i == stream->count - 1) &&
 				((pack->packNum > 0 && k == nal_count - 1) ||

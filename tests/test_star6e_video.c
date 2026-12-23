@@ -344,7 +344,7 @@ static int test_star6e_video_sidecar_ext(void)
 		(wire.frame.flags & RTP_SIDECAR_FLAG_KEYFRAME) != 0);
 	CHECK("star6e sidecar recv seq_count",
 		received >= (ssize_t)sizeof(RtpSidecarFrame) &&
-		ntohs(wire.frame.seq_count) == 1);
+		ntohs(wire.frame.seq_count) == 2);
 	CHECK("star6e sidecar recv frame size",
 		received == (ssize_t)sizeof(RtpSidecarFrameExt) &&
 		ntohl(wire.enc.frame_size_bytes) == enc_info.frame_size_bytes);

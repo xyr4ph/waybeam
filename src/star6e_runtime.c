@@ -7,6 +7,7 @@
 #include "idr_rate_limit.h"
 #include "star6e_framing_host.h"
 #include "pipeline_common.h"
+#include "sei_timestamp.h"
 #include "sdk_quiet.h"
 #include "star6e_controls.h"
 #include "star6e_cus3a.h"
@@ -1761,6 +1762,29 @@ static int star6e_runtime_process_stream(Star6eRunnerContext *ctx,
 		int au_idr = 0;
 		uint8_t *au = star6e_output_stream_flatten(&stream, &au_len,
 			&au_idr);
+
+		if (au)
+		{
+			uint64_t capture_us = stream.count > 0 && stream.packet
+				? (uint64_t)stream.packet[0].timestamp : 0;
+		
+			int sei_status = sei_timestamp_hevc_insert(
+				&au,
+				&au_len,
+				wb_monotonic_to_utc_us(capture_us)
+			);
+
+			if (sei_status < 0)
+			{
+				fprintf(stderr,
+					"ERROR: [star6e] failed to inject "
+					"timestamp SEI into recording frame\n"
+				);
+				
+				free(au);
+				au = NULL;
+			}
+		}
 
 		if (au) {
 			struct timespec rec_now;

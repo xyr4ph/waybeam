@@ -3,6 +3,7 @@
 #include "venc_rec_writer.h"
 
 #include "output_socket.h"
+#include "sei_timestamp.h"
 #include "timing.h"
 #include "venc_config.h"
 
@@ -859,11 +860,26 @@ static size_t star6e_output_send_frame_ring(Star6eOutput *output,
 {
 	VencFrameMeta meta;
 	size_t total_bytes = 0;
+	uint8_t sei[SEI_TIMESTAMP_HEVC_NAL_MAX];
+	size_t sei_len = 0;
+	uint64_t capture_us;
+	int sei_inserted = 0;
 	unsigned int i;
 	int is_idr = 0;
 
 	if (!output || !output->frame_ring || !stream)
 		return 0;
+	
+	if (stream->count > 0 && stream->packet)
+	{
+		sei_len = sei_timestamp_hevc_build(
+			wb_monotonic_to_utc_us(
+				(uint64_t)stream->packet[0].timestamp
+			),
+			sei,
+			sizeof(sei)
+		);
+	}
 
 	/* IDR detection (types 19, 20): per NAL from packetInfo[], or, for a
 	 * pack that is one NAL (packNum == 0), from the pack's own naluType --
@@ -938,6 +954,18 @@ static size_t star6e_output_send_frame_ring(Star6eOutput *output,
 				if (length == 0 || offset >= pack->length ||
 				    length > (pack->length - offset))
 					continue;
+				if (!sei_inserted && sei_len &&
+				    pack->packetInfo[k].packType.h265Nalu < 32)
+				{
+					if (venc_frame_ring_append(output->frame_ring, sei, sei_len) != 0)
+					{
+						star6e_output_abort_oversize(output);
+						return 0;
+					}
+
+					total_bytes += sei_len;
+					sei_inserted = 1;
+				}
 
 				if (venc_frame_ring_append(output->frame_ring,
 				    pack->data + offset, length) != 0) {
@@ -951,6 +979,18 @@ static size_t star6e_output_send_frame_ring(Star6eOutput *output,
 
 		if (pack->length > pack->offset) {
 			MI_U32 length = pack->length - pack->offset;
+
+			if (!sei_inserted && sei_len && pack->naluType.h265Nalu < 32)
+			{
+				if (venc_frame_ring_append(output->frame_ring, sei, sei_len) != 0)
+				{
+					star6e_output_abort_oversize(output);
+					return 0;
+				}
+
+				total_bytes += sei_len;
+				sei_inserted = 1;
+			}
 
 			if (venc_frame_ring_append(output->frame_ring,
 			    pack->data + pack->offset, length) != 0) {

@@ -11,6 +11,8 @@
 #endif
 
 #include "h26x_util.h"
+#include "sei_timestamp.h"
+#include "timing.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -610,6 +612,10 @@ int star6e_recorder_write_frame(Star6eRecorderState *state,
 	ssize_t written;
 	size_t total = 0;
 	off_t frame_start;
+	uint8_t sei[SEI_TIMESTAMP_HEVC_NAL_MAX];
+	size_t sei_len = 0;
+	int sei_written = 0;
+	uint64_t capture_us;
 
 	if (!state || state->fd < 0 || !stream || !stream->packet)
 		return 0;
@@ -620,6 +626,17 @@ int star6e_recorder_write_frame(Star6eRecorderState *state,
 				"dropping whole access unit\n");
 		}
 		return 0;
+	}
+	
+	if (stream->count > 0 && stream->packet)
+	{
+		sei_len = sei_timestamp_hevc_build(
+			wb_monotonic_to_utc_us(
+				(uint64_t)stream->packet[0].timestamp
+			),
+			sei,
+			sizeof(sei)
+		);
 	}
 
 	/* Periodic disk space check */
@@ -648,6 +665,28 @@ int star6e_recorder_write_frame(Star6eRecorderState *state,
 				if (len == 0 || offset >= pack->length ||
 				    len > (pack->length - offset))
 					continue;
+					
+				if (!sei_written && sei_len &&
+				    pack->packetInfo[k].packType.h265Nalu < 32)
+				{
+					if (iov_count >= 16)
+					{
+						written = writev_all(
+							state->fd, iov, iov_count
+						);
+						
+						if (written < 0)
+							goto write_error;
+						
+						total += (size_t)written;
+						iov_count = 0;
+					}
+
+					iov[iov_count].iov_base = sei;
+					iov[iov_count].iov_len = sei_len;
+					iov_count++;
+					sei_written = 1;
+				}
 
 				if (iov_count >= 16) {
 					written = writev_all(state->fd,
@@ -666,6 +705,28 @@ int star6e_recorder_write_frame(Star6eRecorderState *state,
 		} else {
 			if (pack->length <= pack->offset)
 				continue;
+			
+			if (!sei_written && sei_len &&
+			    pack->naluType.h265Nalu < 32)
+			{
+				if (iov_count >= 16)
+				{
+					written = writev_all(
+						state->fd, iov, iov_count
+					);
+					
+					if (written < 0)
+						goto write_error;
+					
+					total += (size_t)written;
+					iov_count = 0;
+				}
+
+				iov[iov_count].iov_base = sei;
+				iov[iov_count].iov_len = sei_len;
+				iov_count++;
+				sei_written = 1;
+			}
 
 			if (iov_count >= 16) {
 				written = writev_all(state->fd, iov, iov_count);

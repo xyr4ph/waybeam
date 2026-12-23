@@ -23,6 +23,7 @@
 #include "output_socket.h"
 #include "pipeline_common.h"
 #include "rtp_sidecar.h"
+#include "sei_timestamp.h"
 #include "sensor_select.h"
 #include "stream_metrics.h"
 #include "venc_api.h"
@@ -4804,6 +4805,26 @@ static int maruko_pipeline_process_stream(MarukoBackendContext *ctx,
 		uint8_t *au = maruko_video_stream_flatten(&stream, &au_len,
 			&au_idr);
 
+		if (au)
+		{
+			uint64_t capture_us = stream.count > 0 && stream.packet
+				? (uint64_t)stream.packet[0].timestamp : 0;
+			
+			int sei_status = sei_timestamp_hevc_insert(&au, &au_len,
+				wb_monotonic_to_utc_us(capture_us));
+
+			if (sei_status < 0)
+			{
+				fprintf(stderr,
+					"ERROR: [maruko] failed to inject "
+					"timestamp SEI into recording frame\n"
+				);
+
+				free(au);
+				au = NULL;
+			}
+		}
+		
 		if (au) {
 			struct timespec rec_now;
 

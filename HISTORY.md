@@ -1,5 +1,13 @@
 # History
 
+## [0.97.9] - 2026-12-23
+
+- **Capture timestamps move into the H.265 bitstream.** Each access unit with
+  a valid capture PTS now carries a `user_data_unregistered` prefix SEI with
+  UTC Unix microseconds, including RTP, frame-SHM, and recorded HEVC/TS output.
+  RTP header extensions are not used; the wire format and timestamp UUID are
+  documented in `documentation/SEI_TIMESTAMP.md`.
+
 ## [0.97.8] - 2026-12-19
 
 - **Star6E: every slice of a non-reference frame is labelled TRAIL_N.** With
